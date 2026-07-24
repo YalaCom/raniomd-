@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CHILL RADIO | Прямой эфир</title>
+    <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.20.1.js"></script>
+    <style>
+        body {
+            margin: 0; padding: 0; font-family: 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #0f172a, #1e1b4b);
+            color: white; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; min-height: 100vh;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(15px);
+            padding: 40px; border-radius: 30px; border: 1px solid rgba(255,255,255,0.1);
+            text-align: center; max-width: 500px; width: 90%;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+        }
+        h1 { font-size: 32px; margin: 0 0 10px; font-weight: 800; letter-spacing: 2px; }
+        p { color: #a5b4fc; font-size: 16px; margin-bottom: 30px; }
+        .visualizer {
+            display: flex; justify-content: center; gap: 5px; height: 50px; margin-bottom: 30px;
+        }
+        .bar {
+            width: 8px; background: #6366f1; border-radius: 5px; height: 10px;
+            transition: height 0.1s ease;
+        }
+        .btn {
+            background: linear-gradient(90deg, #6366f1, #8b5cf6); border: none;
+            padding: 20px 40px; font-size: 20px; font-weight: bold; color: white;
+            border-radius: 50px; cursor: pointer; width: 100%; text-transform: uppercase;
+            box-shadow: 0 10px 20px rgba(99, 102, 241, 0.3); transition: transform 0.2s;
+        }
+        .btn:active { transform: scale(0.95); }
+        .btn:disabled { background: #059669; box-shadow: 0 10px 20px rgba(5, 150, 105, 0.3); }
+        .status { margin-top: 20px; font-size: 14px; color: #818cf8; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>CHILL RADIO</h1>
+        <p>Круглосуточный вайб и прямые включения</p>
+        
+        <div class="visualizer" id="visualizer">
+            <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+            <div class="bar"></div><div class="bar"></div><div class="bar"></div>
+            <div class="bar"></div>
+        </div>
+
+        <button id="listenBtn" class="btn">▶ Слушать эфир</button>
+        <div id="statusText" class="status">Ожидание подключения...</div>
+    </div>
+
+    <script>
+        const appId = '75a9141344b943f29b1ebe285ab5ed5a';
+        const channel = 'radio_sao';
+        const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+        let isPlaying = false;
+
+        const listenBtn = document.getElementById('listenBtn');
+        const statusText = document.getElementById('statusText');
+        const bars = document.querySelectorAll('.bar');
+
+        // Анимация эквалайзера
+        setInterval(() => {
+            if(isPlaying) {
+                bars.forEach(bar => {
+                    bar.style.height = Math.random() * 40 + 10 + 'px';
+                });
+            } else {
+                bars.forEach(bar => bar.style.height = '10px');
+            }
+        }, 150);
+
+        client.on("user-published", async (user, mediaType) => {
+            await client.subscribe(user, mediaType);
+            if (mediaType === "audio") {
+                user.audioTrack.play();
+                isPlaying = true;
+                statusText.innerText = '🔴 Прямой эфир идет';
+            }
+        });
+
+        client.on("user-unpublished", () => {
+            isPlaying = false;
+            statusText.innerText = 'Музыка на паузе. Ждем диджея...';
+        });
+
+        listenBtn.onclick = async () => {
+            try {
+                await client.join(appId, channel, null, null);
+                listenBtn.innerText = '🎧 Вы в потоке';
+                listenBtn.disabled = true;
+                statusText.innerText = 'Соединение установлено';
+            } catch (err) {
+                statusText.innerText = 'Ошибка: ' + err.message;
+            }
+        };
+    </script>
+</body>
+</html>
