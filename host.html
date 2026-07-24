@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DJ ПАНЕЛЬ</title>
+    <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.20.1.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            background: #121212; color: white; margin: 0; padding: 15px;
+        }
+        .panel { background: #1e1e1e; padding: 20px; border-radius: 15px; margin-bottom: 15px; }
+        h2 { margin-top: 0; font-size: 18px; border-bottom: 1px solid #333; padding-bottom: 10px; }
+        
+        .btn { width: 100%; padding: 15px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 10px; color: white; }
+        .btn-start { background: #10b981; }
+        .btn-talk { background: #3b82f6; transition: background 0.3s; }
+        .btn-talk.active { background: #ef4444; box-shadow: 0 0 15px #ef4444; }
+        
+        .sfx-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+        .btn-sfx { background: #4b5563; padding: 15px 5px; font-size: 24px; border-radius: 10px; border: none; cursor: pointer; }
+        
+        .playlist { list-style: none; padding: 0; max-height: 200px; overflow-y: auto; }
+        .playlist li { padding: 10px; background: #2d2d2d; margin-bottom: 5px; border-radius: 5px; cursor: pointer; font-size: 14px; }
+        .playlist li.playing { background: #6366f1; font-weight: bold; }
+        
+        input[type="file"] { width: 100%; margin-bottom: 10px; color: white; }
+        #nowPlaying { color: #10b981; font-size: 14px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+    <button id="startBtn" class="btn btn-start">🔌 ПОДКЛЮЧИТЬСЯ И ВЫЙТИ В ЭФИР</button>
+    <div id="status">Статус: Оффлайн</div>
+
+    <div class="panel" style="margin-top: 15px;">
+        <h2>🎙 Микрофон (Голос поверх музыки)</h2>
+        <button id="talkBtn" class="btn btn-talk">УДЕРЖИВАТЬ ДЛЯ РАЗГОВОРА</button>
+        <p style="font-size: 12px; color: #aaa;">При нажатии музыка стихнет, и включится микрофон.</p>
+    </div>
+
+    <div class="panel">
+        <h2>🎵 Плейлист (Чилл / Твои треки)</h2>
+        <input type="file" id="audioFiles" multiple accept="audio/*">
+        <div id="nowPlaying">Ничего не играет</div>
+        <ul class="playlist" id="playlistUI"></ul>
+    </div>
+
+    <div class="panel">
+        <h2>🎛 Звуковые эффекты</h2>
+        <div class="sfx-grid">
+            <button class="btn-sfx" onclick="playSFX('https://actions.google.com/sounds/v1/crowds/crowd_laugh_1.ogg')">😂</button>
+            <button class="btn-sfx" onclick="playSFX('https://actions.google.com/sounds/v1/crowds/light_applause.ogg')">👏</button>
+            <button class="btn-sfx" onclick="playSFX('https://actions.google.com/sounds/v1/cartoon/cartoon_boing.ogg')">🥁</button>
+        </div>
+    </div>
+
+    <script>
+        const appId = '75a9141344b943f29b1ebe285ab5ed5a';
+        const channel = 'radio_sao';
+        const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+        
+        let audioCtx, dest, micSource, musicSource;
+        const musicGain = document.createElement('audio'); // HTML5 плеер для логики
+        let customTrack, micStream;
+        
+        // Виртуальный микшер Web Audio API
+        async function initAudio() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            dest = audioCtx.createMediaStreamDestination();
+            const gainNode = audioCtx.createGain();
+            
+            // 1. Настройка микрофона (сразу подключаем, но замьютим)
+            micStream = await navigator.mediaDevices.getUserMedia({audio: true});
+            micSource = audioCtx.createMediaStreamSource(micStream);
+            const micGainNode = audioCtx.createGain();
+            micGainNode.gain.value = 0; // Изначально микрофон выключен
+            micSource.connect(micGainNode).connect(dest);
+
+            // 2. Настройка музыки
+            musicSource = audioCtx.createMediaElementSource(musicGain);
+            musicSource.connect(gainNode).connect(dest);
+            gainNode.connect(audioCtx.destination); // Чтобы диджей тоже слышал музыку
+
+            // 3. Отправка в Agora
+            customTrack = AgoraRTC.createCustomAudioTrack({ mediaStreamTrack: dest.stream.getAudioTracks()[0] });
+            await client.publish([customTrack]);
+
+            // Логика кнопки "Разговор" (Ducking)
+            const talkBtn = document.getElementById('talkBtn');
+            const startTalking = () => {
+                gainNode.gain.setTargetAtTime(0.15, audioCtx.currentTime, 0.3); // Убавляем музыку
+                micGainNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.1); // Включаем микрофон
+                talkBtn.classList.add('active');
+                talkBtn.innerText = '🎙 В ЭФИРЕ... (Отпустите чтобы скрыть)';
+            };
+            const stopTalking = () => {
+                gainNode.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.5); // Возвращаем громкость музыки
+                micGainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); // Выключаем микрофон
+                talkBtn.classList.remove('active');
+                talkBtn.innerText = 'УДЕРЖИВАТЬ ДЛЯ РАЗГОВОРА';
+            };
+
+            // Поддержка нажатия на телефоне (touch) и на ПК
+            talkBtn.addEventListener('mousedown', startTalking);
+            talkBtn.addEventListener('mouseup', stopTalking);
+            talkBtn.addEventListener('touchstart', (e) => { e.preventDefault(); startTalking(); });
+            talkBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalking(); });
+        }
+
+        // Запуск эфира
+        document.getElementById('startBtn').onclick = async () => {
+            document.getElementById('status').innerText = 'Подключение...';
+            await client.join(appId, channel, null, null);
+            await initAudio();
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+            
+            document.getElementById('startBtn').style.display = 'none';
+            document.getElementById('status').innerText = '🟢 В ЭФИРЕ (Микшер работает)';
+            document.getElementById('status').style.color = '#10b981';
+        };
+
+        // --- ЛОГИКА ПЛЕЙЛИСТА ---
+        let playlist = [];
+        document.getElementById('audioFiles').onchange = (e) => {
+            const files = Array.from(e.target.files);
+            const ul = document.getElementById('playlistUI');
+            files.forEach(file => {
+                const url = URL.createObjectURL(file);
+                playlist.push({ name: file.name, url: url });
+                const li = document.createElement('li');
+                li.innerText = file.name;
+                const index = playlist.length - 1;
+                li.onclick = () => playTrack(index, li);
+                ul.appendChild(li);
+            });
+        };
+
+        function playTrack(index, liElement) {
+            document.querySelectorAll('.playlist li').forEach(li => li.classList.remove('playing'));
+            if(liElement) liElement.classList.add('playing');
+            
+            musicGain.src = playlist[index].url;
+            musicGain.play();
+            document.getElementById('nowPlaying').innerText = '🎶 Сейчас играет: ' + playlist[index].name;
+            
+            // Автопереключение на следующий трек
+            musicGain.onended = () => {
+                if(index + 1 < playlist.length) {
+                    playTrack(index + 1, document.querySelectorAll('.playlist li')[index + 1]);
+                }
+            };
+        }
+
+        // --- ЗВУКОВЫЕ ЭФФЕКТЫ ---
+        window.playSFX = function(url) {
+            if(!audioCtx) return;
+            const audio = new Audio(url);
+            audio.crossOrigin = "anonymous";
+            const source = audioCtx.createMediaElementSource(audio);
+            source.connect(dest);
+            source.connect(audioCtx.destination);
+            audio.play();
+        };
+    </script>
+</body>
+</html>
